@@ -1,4 +1,3 @@
-import requests
 import openai
 class ChatModelAPI:
     def __init__(self, api_url, api_key,model_name):

@@ -3,7 +3,10 @@ from collections import defaultdict
 import argparse
 
 def main(input_path, output_path):
-    data = json.load(open(input_path))
+    with open(input_path, encoding="utf-8") as source:
+        data = json.load(source)
+    if not data:
+        raise ValueError("No problems to score")
     output_data = []
     pass_count = defaultdict(int)  # Count of all-pass by turn
     depth_count = defaultdict(int)  # Count of all-pass by depth
@@ -13,21 +16,16 @@ def main(input_path, output_path):
         over_depth = problem["overall-depth"]
         over_turn = problem["overall-turns"]
         subproblems = problem["subproblems"]
-        all_pass = 0
-        for subproblem in subproblems:
-            if not subproblem.get("harness_result"):
-                continue
-            if all(x == 1 for x in subproblem["harness_result"]):
-                all_pass = 1
-            else:
-                all_pass = 0
-
-            output_data.append({
-                "problem-id": problem["problem-id"],
-                "all-pass": all_pass,
-                "overall-depth": over_depth,
-                "overall-turns": over_turn,
-            })
+        # A single-turn submission has exactly one result, on its final task.
+        # Missing generations count as failures, never as dropped observations.
+        results = subproblems[-1].get("harness_result") if subproblems else None
+        all_pass = int(bool(results) and all(x == 1 for x in results))
+        output_data.append({
+            "problem-id": problem["problem-id"],
+            "all-pass": all_pass,
+            "overall-depth": over_depth,
+            "overall-turns": over_turn,
+        })
 
         pass_count[f"turn-{over_turn}_pass1"] += all_pass
         pass_count[f"turn-{over_turn}_number"] += 1

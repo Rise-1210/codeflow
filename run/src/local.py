@@ -30,7 +30,7 @@ class ChatModel:
         :return: formatted prompt
         """
         # 使用 tokenizer 的 apply_chat_template 方法自动格式化
-        prompt = self.tokenizer.apply_chat_template(messages, tokenize=False)
+        prompt = self.tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
         return prompt
 
     def generate(self, messages, max_tokens=10000, temperature=0.6, top_p=1):
