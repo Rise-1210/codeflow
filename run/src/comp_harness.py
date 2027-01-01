@@ -93,11 +93,8 @@ def check_case(folder, name, case, final, timeout, case_insensitive=False, toler
 def evaluate(problem, multi_turn, timeout=5, temp_dir=None):
     """Evaluate only the final program in single-turn, every function in multi-turn."""
     row, info = prepare_comp(problem)
-    if info["held_out"]:
-        raise ValueError(
-            f"{info['id']}: invalid test data {info['held_out']}. "
-            "Prepare the same split for both runs with run/prepare.py first."
-        )
+    if info["warnings"]:
+        row["data_warnings"] = info["warnings"]
     tasks = row["subproblems"]
     history = []
     case_insensitive = "any case" in row.get("output", "").lower()
@@ -110,11 +107,17 @@ def evaluate(problem, multi_turn, timeout=5, temp_dir=None):
             if not multi_turn and not final:
                 continue
             code = extract_code(task.get("generated") or "")
+            if code:
+                # Even an untested helper can be required by later functions.
+                history.append(code)
             cases = task["test_code"]
+            if task.get("test_issues"):
+                task["harness_result"] = []
+                task["harness_status"] = ["unscorable"]
+                continue
             if not code:
                 checks = [(0, "empty-generation")] * len(cases)
             else:
-                history.append(code)
                 program = "\n\n".join(history) + "\n"
                 try:
                     compile(program, "candidate.py", "exec")

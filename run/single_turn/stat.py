@@ -1,6 +1,11 @@
-import json
-from collections import defaultdict
 import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src.metrics import summarize
+
 
 def main(input_path, output_path):
     with open(input_path, encoding="utf-8") as source:
@@ -8,71 +13,21 @@ def main(input_path, output_path):
     if not data:
         raise ValueError("No problems to score")
     output_data = []
-    pass_count = defaultdict(int)  # Count of all-pass by turn
-    depth_count = defaultdict(int)  # Count of all-pass by depth
-    pass_depth_count = defaultdict(int)  # Count of all-pass by turn/depth ratio
-
     for problem in data:
-        over_depth = problem["overall-depth"]
-        over_turn = problem["overall-turns"]
-        subproblems = problem["subproblems"]
-        # A single-turn submission has exactly one result, on its final task.
-        # Missing generations count as failures, never as dropped observations.
-        results = subproblems[-1].get("harness_result") if subproblems else None
-        all_pass = int(bool(results) and all(x == 1 for x in results))
-        output_data.append({
+        tasks = problem["subproblems"]
+        final = tasks[-1] if tasks else {}
+        results = final.get("harness_result")
+        detail = {
             "problem-id": problem["problem-id"],
-            "all-pass": all_pass,
-            "overall-depth": over_depth,
-            "overall-turns": over_turn,
-        })
-
-        pass_count[f"turn-{over_turn}_pass1"] += all_pass
-        pass_count[f"turn-{over_turn}_number"] += 1
-        depth_count[f"depth-{over_depth}_pass1"] += all_pass
-        depth_count[f"depth-{over_depth}_number"] += 1
-        pass_depth_count[f"turn/depth-{over_turn / over_depth:.2f}_pass1"] += all_pass
-        pass_depth_count[f"turn/depth-{over_turn / over_depth:.2f}_number"] += 1
-
-    pass_count = {
-        key.replace("_pass1", ""): {
-            "pass1": pass_count[key] / pass_count.get(key.replace("_pass1", "_number"), 1),
-            "number": pass_count.get(key.replace("_pass1", "_number"), 1)
+            "all-pass": int(bool(results) and all(x == 1 for x in results)),
+            "overall-depth": problem["overall-depth"],
+            "overall-turns": problem["overall-turns"],
         }
-        for key in pass_count if "_pass1" in key
-    }
-    depth_count = {
-        key.replace("_pass1", ""): {
-            "pass1": depth_count[key] / depth_count.get(key.replace("_pass1", "_number"), 1),
-            "number": depth_count.get(key.replace("_pass1", "_number"), 1)
-        }
-        for key in depth_count if "_pass1" in key
-    }
-    pass_depth_count = {
-        key.replace("_pass1", ""): {
-            "pass1": pass_depth_count[key] / pass_depth_count.get(key.replace("_pass1", "_number"), 1),
-            "number": pass_depth_count.get(key.replace("_pass1", "_number"), 1)
-        }
-        for key in pass_depth_count if "_pass1" in key
-    }
-
-    i = 0
-    all_pass1_total = 0
-    for output in output_data:
-        i += 1
-        all_pass1_total += output["all-pass"]
-
-    all_pass1 = all_pass1_total / i if i else 0
-
-    summary = {
-        "overall": {
-            "all_pass1": all_pass1,
-            "all_number": i
-        },
-        "turn": pass_count,
-        "depth": depth_count,
-        "turn/depth": pass_depth_count,
-    }
+        if final.get("harness_status") == ["unscorable"]:
+            detail["all-pass"] = None
+            detail["unscorable-turns"] = [problem["overall-turns"]]
+        output_data.append(detail)
+    summary = summarize(output_data, multi=False)
 
     with open(output_path, "w") as f:
         json.dump({"summary": summary, "detail": output_data}, f, indent=4)

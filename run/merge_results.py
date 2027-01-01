@@ -6,7 +6,9 @@ from pathlib import Path
 
 def merge(source, directory, dest):
     manifest = json.loads(Path(source).read_text(encoding="utf-8"))
-    expected = [item["id"] for item in manifest["records"] if not item["held_out"]]
+    expected = [item["id"] for item in manifest["records"]]
+    if any(manifest.get(key, len(expected)) != len(expected) for key in ("source_rows", "included")):
+        raise ValueError("Incomplete manifest. Run prepare.py on the full source file.")
     paths = {p.stem: p for p in Path(directory).glob("*.json")}
     missing, extra = set(expected) - paths.keys(), paths.keys() - set(expected)
     if missing or extra or len(paths) != len(expected) or not expected:

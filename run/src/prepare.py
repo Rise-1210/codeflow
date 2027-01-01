@@ -1,4 +1,4 @@
-"""Construct a shared, versioned Comp split. Never infer an expected answer."""
+"""Normalize tests in source order without removing problems."""
 import ast
 import hashlib
 import json
@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .comp_cases import argument_key, normalize_call
 
-VERSION = "codeflow-reviewed-v1"
+VERSIONS = {"comp": "full-v1", "repo": "reviewed-v1"}
 # The submitted task is a helper, not the end-to-end problem on these rows.
 # Guard by both ID and name so a future corrected decomposition can be used.
 INCOMPLETE_TARGETS = {("1841C", "evaluate"), ("2043B", "fact")}
@@ -63,7 +63,7 @@ def public_cases(problem):
 
 
 def prepare_comp(problem):
-    """Return a new row and a diagnostic. Keep or hold out the entire row."""
+    """Record data issues without excluding the problem or its other turns."""
     pid = problem["problem-id"]
     tasks = problem["subproblems"]
     if not tasks or len(tasks) != problem["overall-turns"] or "domain" in problem:
@@ -73,35 +73,48 @@ def prepare_comp(problem):
     steps = []
     fixed = 0
     count_stdin = 0
-    for task in tasks:
+    for index, task in enumerate(tasks):
+        name = task["name"]
+        errors = set()
         try:
             normalize_call(task["name"], "()")
         except ValueError:
-            issues.append("invalid-target:" + str(task["name"]))
-    for task in tasks[:-1]:
-        name = task["name"]
-        records = task.get("test_code") or []
-        normalized = []
-        seen = {}
-        if not records:
-            issues.append("empty:" + name)
-        for case in records:
+            errors.add("invalid-target")
+        if index == len(tasks) - 1:
             try:
-                entry = _intermediate(case)
-            except (ValueError, TypeError, SyntaxError, KeyError, RecursionError):
-                issues.append("invalid-input:" + name)
-                continue
-            key = entry["input"], entry["stdin"]
-            if seen.setdefault(key, entry["output"]) != entry["output"]:
-                issues.append("conflict:" + name)
-            if case["input"] != entry["input"]:
-                fixed += 1
-            count_stdin += bool(entry["stdin"])
-            normalized.append(entry)
-        if normalized and all(c["output"].strip() == "None" for c in normalized):
-            # Return-only tests cannot distinguish a mutation from a no-op.
-            issues.append("unobserved-state:" + name)
-        steps.append(dict(task, test_code=normalized))
+                samples = public_cases(problem)
+            except ValueError:
+                samples = []
+                errors.add("invalid-public-samples")
+            steps.append(dict(task, test_code=samples))
+        else:
+            records = task.get("test_code") or []
+            normalized = []
+            seen = {}
+            if not records:
+                errors.add("empty")
+            for case in records:
+                try:
+                    entry = _intermediate(case)
+                except (ValueError, TypeError, SyntaxError, KeyError, RecursionError):
+                    errors.add("invalid-input")
+                    continue
+                key = entry["input"], entry["stdin"]
+                if seen.setdefault(key, entry["output"]) != entry["output"]:
+                    errors.add("conflict")
+                if case["input"] != entry["input"]:
+                    fixed += 1
+                count_stdin += bool(entry["stdin"])
+                normalized.append(entry)
+            if normalized and all(c["output"].strip() == "None" for c in normalized):
+                errors.add("unobserved-state")
+            # Keep the raw records on a parse error so a second preparation
+            # cannot silently convert an incomplete test set into a valid one.
+            steps.append(dict(task, test_code=records if "invalid-input" in errors else normalized))
+        steps[-1].pop("test_issues", None)
+        if errors:
+            steps[-1]["test_issues"] = sorted(errors)
+            issues.extend(reason + ":" + name for reason in errors)
     description = problem.get("problem-description", "").strip()
     if not description or description.lower() == "view the statement as a pdf.":
         issues.append("missing-background")
@@ -113,12 +126,6 @@ def prepare_comp(problem):
         issues.append("embedded-answer")
     if (pid, final["name"]) in INCOMPLETE_TARGETS:
         issues.append("missing-target:" + final["name"])
-    try:
-        samples = public_cases(problem)
-    except ValueError:
-        samples = []
-        issues.append("invalid-public-samples")
-    steps.append(dict(final, test_code=samples))
     # Parse flags are for manual inspection only, never accepted as extra answers.
     output = problem.get("output", "").lower()
     tolerance = public_tolerance(problem)
@@ -129,7 +136,7 @@ def prepare_comp(problem):
     info = {
         "id": pid,
         "turns": len(tasks),
-        "held_out": sorted(set(issues)),
+        "warnings": sorted(set(issues)),
         "old_final_records": len(final.get("test_code") or []),
         "public_cases": len(samples),
         "updated_arguments": fixed,
@@ -171,8 +178,7 @@ def prepare_records(rows, dataset):
             raise ValueError(f"ID collision {identifier}")
         used.add(identifier)
         manifest.append(info)
-        if not info["held_out"]:
-            prepared.append(result)
+        prepared.append(result)
     return prepared, manifest
 
 
@@ -187,7 +193,7 @@ def prepare_file(source, out, dataset):
         raise ValueError("Refusing to replace source data")
     content = json.dumps(records, ensure_ascii=False, indent=2).encode("utf-8")
     summary = {
-        "version": VERSION,
+        "version": "codeflow-" + VERSIONS[dataset],
         "dataset": dataset,
         "source_sha256": hashlib.sha256(raw).hexdigest(),
         "prepared_sha256": hashlib.sha256(content).hexdigest(),
@@ -196,11 +202,12 @@ def prepare_file(source, out, dataset):
         "held_out": len(rows) - len(records),
         "reason_counts_by_problem": dict(Counter(
             reason for row in rows for reason in
-            sorted({issue.split(":")[0] for issue in row["held_out"]})
+            sorted({issue.split(":")[0] for issue in row.get("warnings", [])})
         )),
     }
     if dataset == "comp":
-        summary["public_cases_included"] = sum(r["public_cases"] for r in rows if not r["held_out"])
+        summary["public_cases_included"] = sum(r["public_cases"] for r in rows)
+        summary["rows_with_warnings"] = sum(bool(r["warnings"]) for r in rows)
     report = json.dumps(dict(summary, records=rows), indent=2, ensure_ascii=False)
     # Do not silently replace a different split or overwrite older experiments.
     for path, data in [(report_path, report.encode("utf-8")), (data_path, content)]:

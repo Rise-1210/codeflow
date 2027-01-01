@@ -8,8 +8,8 @@ backend="${BACKEND:-local}"
 py="${PYTHON:-python3}"
 case "$mode" in single_turn|multi_turn) ;; *) echo "Invalid mode" >&2; exit 2 ;; esac
 case "$dataset" in
-  comp) harness=harness.py ;;
-  repo) harness=harness_repo.py ;;
+  comp) harness=harness.py; version=full-v1 ;;
+  repo) harness=harness_repo.py; version=reviewed-v1 ;;
   *) echo "DATASET must be comp or repo" >&2; exit 2 ;;
 esac
 case "$backend" in
@@ -24,8 +24,8 @@ case "$backend" in
     ;;
   *) echo "BACKEND must be local or api" >&2; exit 2 ;;
 esac
-split="${SPLIT_DIR:-data/reviewed-v1}"
-base="${RUN_DIR:-result/reviewed-v1/$dataset/$backend/${model//\//_}/$mode}"
+split="${SPLIT_DIR:-data/$version}"
+base="${RUN_DIR:-result/$version/$dataset/$backend/${model//\//_}/$mode}"
 manifest="$split/$dataset.manifest.json"
 mkdir -p "$base"
 "$py" -B run/prepare.py --dataset "$dataset" --output_dir "$split"
